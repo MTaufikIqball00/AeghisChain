@@ -1,0 +1,12 @@
+[package]
+name = "aegis-ai-engine"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+aegis-core = { path = "../core" }
+chrono = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
