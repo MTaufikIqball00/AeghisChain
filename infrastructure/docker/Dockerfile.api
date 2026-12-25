@@ -1,0 +1,17 @@
+# Reference multi-stage Dockerfile for Linux/Docker hosts (Docker not installed on dev Windows host)
+FROM rust:1.86-slim AS builder
+WORKDIR /app
+COPY Cargo.toml ./
+COPY crates ./crates
+RUN cargo build --release --bin aegis-api
+
+FROM debian:bookworm-slim
+RUN useradd -m -u 10001 aegis && mkdir -p /app/data && chown -R aegis:aegis /app
+WORKDIR /app
+COPY --from=builder /app/target/release/aegis-api /usr/local/bin/aegis-api
+USER aegis
+ENV API_HOST=0.0.0.0
+ENV API_PORT=8100
+ENV DATABASE_URL=sqlite:///app/data/aegischain.db?mode=rwc
+EXPOSE 8100
+CMD ["aegis-api"]

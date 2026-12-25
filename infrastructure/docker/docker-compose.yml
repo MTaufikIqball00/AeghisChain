@@ -1,0 +1,32 @@
+# Reference Docker Compose with network-isolated sandbox profile (for Docker-enabled hosts)
+services:
+  aegis-api:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.api
+    ports:
+      - "8100:8100"
+    environment:
+      - API_HOST=0.0.0.0
+      - API_PORT=8100
+      - DATABASE_URL=sqlite:///app/data/aegischain.db?mode=rwc
+    volumes:
+      - aegis_data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+
+  sandbox-runner:
+    image: ghcr.io/foundry-rs/foundry:latest
+    profiles: ["sandbox"]
+    network_mode: "none"
+    read_only: true
+    mem_limit: 512m
+    cpus: 1.0
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  aegis_data:
