@@ -47,7 +47,7 @@ AEGISCHAIN adalah platform keamanan smart contract berbasis bukti (*evidence-bas
 ```text
 AEGISCHAIN/
 ├── Cargo.toml                  # Workspace Rust (10 crate)
-├── LICENSE                     # Hak Cipta Tertutup (MTaufikIqball00)
+├── LICENSE                     # Lisensi Apache License 2.0 (Copyright 2026 MTaufikIqball00)
 ├── .env.example                # Template variabel lingkungan
 ├── apps/dashboard/             # Dashboard Next.js 15 + TypeScript + TailwindCSS v4 (15 halaman)
 ├── crates/
@@ -119,6 +119,6 @@ npm run build
 
 ## Lisensi & Hak Cipta
 
-Hak Cipta © 2026 **MTaufikIqball00**. Seluruh hak dilindungi undang-undang.
+Hak Cipta © 2026 **MTaufikIqball00**.
 
-Kode sumber, dokumentasi, desain antarmuka, dan seluruh komponen dalam repositori ini dilindungi **Lisensi Hak Cipta Tertutup (Proprietary License)**. Penggunaan, penyalinan, modifikasi, atau distribusi ulang tanpa izin tertulis dari **MTaufikIqball00** tidak diperbolehkan. Lihat berkas [LICENSE](LICENSE) untuk ketentuan lengkap.
+Proyek ini dilisensikan di bawah **[Apache License, Version 2.0](LICENSE)**. Anda bebas menggunakan, memodifikasi, dan mendistribusikan ulang kode ini (termasuk untuk keperluan komersial) dengan syarat menyertakan salinan lisensi Apache 2.0, mempertahankan pemberitahuan hak cipta `Copyright 2026 MTaufikIqball00`, serta mencantumkan catatan perubahan jika memodifikasi berkas. Perangkat lunak ini disediakan sebagaimana adanya (*"AS IS"*) tanpa jaminan apa pun.
