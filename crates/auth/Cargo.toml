@@ -1,0 +1,12 @@
+[package]
+name = "aegis-auth"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+aegis-core = { path = "../core" }
+argon2 = { workspace = true }
+chrono = { workspace = true }
+jsonwebtoken = { workspace = true }
+rand_core = { workspace = true }
+serde = { workspace = true }
