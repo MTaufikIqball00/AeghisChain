@@ -1,0 +1,14 @@
+[package]
+name = "aegis-storage"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+aegis-core = { path = "../core" }
+chrono = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
