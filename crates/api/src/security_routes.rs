@@ -4,7 +4,7 @@ use crate::state::AppState;
 use aegis_core::{AppError, AuditJob, MonitoredAddress};
 use axum::{
     extract::{Path, Query, State},
-    routing::{get, patch, post},
+    routing::{delete, get, patch, post},
     Json, Router,
 };
 use chrono::Utc;
@@ -17,7 +17,9 @@ pub fn security_routes() -> Router<AppState> {
         // Audits & Findings
         .route("/audits", get(list_audits).post(run_audit))
         .route("/findings", get(list_findings))
+        .route("/findings/summary", get(findings_summary))
         .route("/findings/{id}/status", patch(update_finding_status))
+        .route("/reports/{contract_id}", get(generate_contract_report))
         // Dependencies
         .route("/dependencies", get(list_dependencies))
         .route("/dependencies/scan", post(scan_dependencies))
@@ -32,11 +34,14 @@ pub fn security_routes() -> Router<AppState> {
         .route("/simulations", get(list_simulations).post(run_simulation))
         // Blockchain & Mempool Monitoring
         .route("/monitoring/addresses", get(list_monitored).post(add_monitored))
+        .route("/monitoring/addresses/{id}", delete(delete_monitored))
         .route("/monitoring/poll-block", post(poll_block))
         .route("/monitoring/poll-mempool", post(poll_mempool))
+        .route("/monitoring/simulate-tx", post(simulate_live_tx))
         .route("/transactions", get(list_transactions))
         // Forensics
         .route("/forensics/relationships", get(list_forensics))
+        .route("/forensics/graph", get(forensics_graph))
         .route("/forensics/derive", post(derive_forensics))
         // Incidents & Patches
         .route("/incidents", get(list_incidents).post(create_incident))
@@ -625,6 +630,118 @@ async fn review_patch(
         .await
         .map_err(ApiError)?;
     Ok(Json(json!({ "id": id, "status": status, "reviewed_by": claims.email })))
+}
+
+async fn findings_summary(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let summary = state.db.findings_summary().await.map_err(ApiError)?;
+    Ok(Json(summary))
+}
+
+async fn generate_contract_report(
+    State(state): State<AppState>,
+    Path(contract_id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let contract = state
+        .db
+        .get_contract(&contract_id)
+        .await
+        .map_err(ApiError)?
+        .ok_or_else(|| ApiError(AppError::NotFound("contract not found".into())))?;
+    let findings = state
+        .db
+        .list_findings(Some(&contract_id), None, 500)
+        .await
+        .map_err(ApiError)?;
+    let invariants = state
+        .db
+        .list_invariants_for_contract(&contract_id)
+        .await
+        .map_err(ApiError)?;
+    let semantic = aegis_audit_engine::semantic::analyze_semantics(
+        &contract.language,
+        &contract.source_code,
+    );
+    let markdown = aegis_audit_engine::report::generate_markdown_report(
+        &contract,
+        &findings,
+        &semantic,
+        &invariants,
+    );
+
+    Ok(Json(json!({
+        "contract_id": contract.id,
+        "filename": contract.filename,
+        "generated_at": Utc::now().to_rfc3339(),
+        "findings_count": findings.len(),
+        "semantic_summary": semantic,
+        "markdown": markdown
+    })))
+}
+
+async fn delete_monitored(
+    State(state): State<AppState>,
+    AuthUser(claims): AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    if !claims.parsed_role().can_write_audits() {
+        return Err(ApiError(AppError::Forbidden(
+            "role cannot remove monitored addresses".into(),
+        )));
+    }
+    let affected = state
+        .db
+        .delete_monitored_address(&id)
+        .await
+        .map_err(ApiError)?;
+    if affected == 0 {
+        return Err(ApiError(AppError::NotFound(
+            "monitored address not found".into(),
+        )));
+    }
+    Ok(Json(json!({ "deleted": true, "id": id })))
+}
+
+#[derive(Deserialize)]
+struct SimulateTxReq {
+    from: Option<String>,
+    to: String,
+    data: Option<String>,
+    value_hex: Option<String>,
+}
+
+async fn simulate_live_tx(
+    State(state): State<AppState>,
+    AuthUser(_claims): AuthUser,
+    Json(req): Json<SimulateTxReq>,
+) -> Result<Json<Value>, ApiError> {
+    let to = req.to.trim();
+    if !to.starts_with("0x") || to.len() != 42 {
+        return Err(ApiError(AppError::Validation(
+            "target address `to` must be a valid 42-char 0x EVM address".into(),
+        )));
+    }
+    let data = req.data.as_deref().unwrap_or("0x");
+    let sim = aegis_monitor_engine::simulate_eth_call(
+        &state.http_client,
+        &state.config,
+        req.from.as_deref(),
+        to,
+        data,
+        req.value_hex.as_deref(),
+    )
+    .await
+    .map_err(ApiError)?;
+
+    Ok(Json(json!({ "simulation": sim })))
+}
+
+async fn forensics_graph(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let items = state
+        .db
+        .list_forensic_relationships(150)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(aegis_forensics_engine::build_graph_payload(&items)))
 }
 
 async fn list_integrations(State(state): State<AppState>) -> Json<Value> {

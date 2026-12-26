@@ -45,7 +45,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/auth/login", post(login))
         .route("/auth/me", get(me))
         .route("/projects", get(list_projects).post(create_project))
-        .route("/projects/{id}", get(get_project))
+        .route("/projects/{id}", get(get_project).delete(delete_project))
         .route("/contracts", get(list_contracts).post(create_contract))
         .route("/contracts/{id}", get(get_contract))
         .merge(crate::security_routes::security_routes());
@@ -100,10 +100,18 @@ async fn openapi_spec() -> Json<Value> {
                 "get": { "summary": "List smart contract projects" },
                 "post": { "summary": "Create smart contract project" }
             },
+            "/api/v1/projects/{id}": {
+                "get": { "summary": "Get project details" },
+                "delete": { "summary": "Delete project (RBAC)" }
+            },
             "/api/v1/contracts": {
                 "get": { "summary": "List registered smart contracts" },
                 "post": { "summary": "Register a Solidity or Rust smart contract" }
-            }
+            },
+            "/api/v1/findings/summary": { "get": { "summary": "Live severity and verification status breakdown" } },
+            "/api/v1/reports/{contract_id}": { "get": { "summary": "Generate Markdown & JSON security audit report" } },
+            "/api/v1/monitoring/simulate-tx": { "post": { "summary": "Live read-only eth_call + eth_estimateGas simulation" } },
+            "/api/v1/forensics/graph": { "get": { "summary": "Structured wallet relationship graph nodes and edges" } }
         }
     }))
 }
@@ -369,6 +377,33 @@ async fn get_project(
         .map_err(ApiError)?
         .ok_or_else(|| ApiError(AppError::NotFound("project not found".to_string())))?;
     Ok(Json(json!({ "project": project })))
+}
+
+async fn delete_project(
+    State(state): State<AppState>,
+    AuthUser(claims): AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    if !claims.parsed_role().can_write_audits() {
+        return Err(ApiError(AppError::Forbidden(
+            "role cannot delete projects".to_string(),
+        )));
+    }
+    let affected = state.db.delete_project(&id).await.map_err(ApiError)?;
+    if affected == 0 {
+        return Err(ApiError(AppError::NotFound("project not found".to_string())));
+    }
+    let _ = state
+        .db
+        .write_audit_log(
+            Some(&claims.sub),
+            "PROJECT_DELETED",
+            "project",
+            Some(&id),
+            "deleted",
+        )
+        .await;
+    Ok(Json(json!({ "deleted": true, "id": id })))
 }
 
 fn detect_language_and_framework(filename: &str, source: &str) -> (ContractLanguage, &'static str) {
