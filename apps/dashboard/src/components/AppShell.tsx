@@ -17,29 +17,52 @@ import {
   PackageSearch,
   Plug,
   Radio,
+  Search,
   Settings,
   Shield,
   ShieldAlert,
   X,
 } from "lucide-react";
 import { apiFetch, getStoredToken, setStoredToken } from "@/lib/api";
+import { CommandPalette } from "@/components/CommandPalette";
+import { useToast } from "@/components/ToastProvider";
 
-const NAV_ITEMS = [
-  { href: "/", label: "Overview", icon: Shield },
-  { href: "/projects", label: "Projects", icon: Boxes },
-  { href: "/audit", label: "Contract Audit", icon: FileCode2 },
-  { href: "/findings", label: "Security Findings", icon: ShieldAlert },
-  { href: "/simulations", label: "Exploit Simulation", icon: FlaskConical },
-  { href: "/invariants", label: "Invariant Testing", icon: Layers },
-  { href: "/dependencies", label: "Dependency Security", icon: PackageSearch },
-  { href: "/proxies-oracles", label: "Proxy & Oracle", icon: Cpu },
-  { href: "/monitor", label: "Live Blockchain", icon: Activity },
-  { href: "/mempool", label: "Mempool Monitor", icon: Radio },
-  { href: "/forensics", label: "On-Chain Forensics", icon: Network },
-  { href: "/incidents", label: "Incident War Room", icon: AlertTriangle },
-  { href: "/patches", label: "Patch & PR Review", icon: GitPullRequest },
-  { href: "/integrations", label: "Integrations", icon: Plug },
-  { href: "/settings", label: "System Health", icon: Settings },
+const NAV_GROUPS = [
+  {
+    label: "AUDIT & ANALYSIS",
+    items: [
+      { href: "/", label: "Overview", icon: Shield },
+      { href: "/projects", label: "Projects", icon: Boxes },
+      { href: "/audit", label: "Contract Audit", icon: FileCode2 },
+      { href: "/findings", label: "Security Findings", icon: ShieldAlert },
+      { href: "/dependencies", label: "Dependency Security", icon: PackageSearch },
+    ],
+  },
+  {
+    label: "VERIFICATION",
+    items: [
+      { href: "/simulations", label: "Exploit Simulation", icon: FlaskConical },
+      { href: "/invariants", label: "Invariant Testing", icon: Layers },
+    ],
+  },
+  {
+    label: "LIVE MONITORING",
+    items: [
+      { href: "/proxies-oracles", label: "Proxy & Oracle", icon: Cpu },
+      { href: "/monitor", label: "Live Blockchain", icon: Activity },
+      { href: "/mempool", label: "Mempool Monitor", icon: Radio },
+      { href: "/forensics", label: "On-Chain Forensics", icon: Network },
+    ],
+  },
+  {
+    label: "RESPONSE & OPS",
+    items: [
+      { href: "/incidents", label: "Incident War Room", icon: AlertTriangle },
+      { href: "/patches", label: "Patch & PR Review", icon: GitPullRequest },
+      { href: "/integrations", label: "Integrations", icon: Plug },
+      { href: "/settings", label: "System Health", icon: Settings },
+    ],
+  },
 ];
 
 interface UserProfile {
@@ -51,7 +74,10 @@ interface UserProfile {
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const { toast } = useToast();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [apiOnline, setApiOnline] = useState<boolean | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [authModal, setAuthModal] = useState(false);
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
@@ -63,10 +89,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const token = getStoredToken();
-    if (!token) return;
-    apiFetch<{ user: UserProfile }>("/api/v1/auth/me")
-      .then((res) => setUser(res.user))
-      .catch(() => setStoredToken(null));
+    if (token) {
+      apiFetch<{ user: UserProfile }>("/api/v1/auth/me")
+        .then((res) => setUser(res.user))
+        .catch(() => setStoredToken(null));
+    }
+
+    const ping = () => {
+      apiFetch<{ status: string }>("/health")
+        .then((r) => setApiOnline(r.status === "ok"))
+        .catch(() => setApiOnline(false));
+    };
+    ping();
+    const timer = window.setInterval(ping, 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdOpen((prev) => !prev);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
 
   async function handleAuthSubmit(e: React.FormEvent) {
@@ -91,6 +138,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       setUser(res.user);
       setAuthModal(false);
       setPassword("");
+      toast({
+        title: authMode === "register" ? "Account registered" : "Signed in",
+        description: `${res.user.display_name} (${res.user.role})`,
+        variant: "success",
+      });
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Authentication failed");
     } finally {
@@ -101,6 +153,39 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   function handleLogout() {
     setStoredToken(null);
     setUser(null);
+    toast({ title: "Signed out", variant: "info" });
+  }
+
+  function renderNavLinks(onItemClick?: () => void) {
+    return NAV_GROUPS.map((group) => (
+      <div key={group.label} className="mb-3 last:mb-0">
+        <div className="px-3 mb-1 text-[10px] font-mono font-semibold tracking-wider text-[#647287]">
+          {group.label}
+        </div>
+        <div className="space-y-0.5">
+          {group.items.map((item) => {
+            const Icon = item.icon;
+            const active = pathname === item.href;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={active ? "page" : undefined}
+                onClick={onItemClick}
+                className={`flex items-center gap-2.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all duration-150 ${
+                  active
+                    ? "bg-[#171d28] text-sky-400 border border-[#2b364a] shadow-sm"
+                    : "text-[#93a0b4] hover:text-[#e6ebf2] hover:bg-[#131822] border border-transparent"
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </Link>
+            );
+          })}
+        </div>
+      </div>
+    ));
   }
 
   return (
@@ -111,6 +196,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       >
         Skip to main content
       </a>
+
       {/* Desktop Sidebar */}
       <aside
         aria-label="Primary Navigation"
@@ -127,35 +213,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
         </div>
-        <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-0.5">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = pathname === item.href;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                aria-current={active ? "page" : undefined}
-                className={`flex items-center gap-2.5 px-3 py-2 rounded-md text-xs font-medium transition-colors ${
-                  active
-                    ? "bg-[#171d28] text-sky-400 border border-[#2b364a]"
-                    : "text-[#93a0b4] hover:text-[#e6ebf2] hover:bg-[#131822]"
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
-              </Link>
-            );
-          })}
+        <nav className="flex-1 overflow-y-auto py-3 px-2">
+          {renderNavLinks()}
         </nav>
         <div className="p-3 border-t border-[#232b3a] text-[11px] text-[#93a0b4]">
           <div className="flex items-center justify-between">
-            <span>Mode</span>
+            <span>Policy</span>
             <span className="text-emerald-400 font-mono">FREE-FIRST</span>
           </div>
           <div className="flex items-center justify-between mt-1">
-            <span>Provenance</span>
-            <span className="font-mono text-[#e6ebf2]">LIVE API</span>
+            <span>Backend</span>
+            <span className="inline-flex items-center gap-1.5 font-mono text-[10px]">
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  apiOnline === true
+                    ? "bg-emerald-400"
+                    : apiOnline === false
+                    ? "bg-red-400"
+                    : "bg-slate-500"
+                }`}
+              />
+              <span className={apiOnline ? "text-emerald-300" : "text-[#93a0b4]"}>
+                {apiOnline === true ? "ONLINE" : apiOnline === false ? "OFFLINE" : "CHECKING"}
+              </span>
+            </span>
           </div>
         </div>
       </aside>
@@ -163,7 +244,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Mobile Drawer */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="w-64 bg-[#0d1017] border-r border-[#232b3a] flex flex-col">
+          <div className="w-64 bg-[#0d1017] border-r border-[#232b3a] flex flex-col animate-fade-in">
             <div className="h-14 px-4 flex items-center justify-between border-b border-[#232b3a]">
               <span className="text-sm font-semibold">AEGISCHAIN</span>
               <button
@@ -175,30 +256,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-0.5">
-              {NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                const active = pathname === item.href;
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    onClick={() => setMobileOpen(false)}
-                    className={`flex items-center gap-2.5 px-3 py-2 rounded-md text-xs font-medium ${
-                      active
-                        ? "bg-[#171d28] text-sky-400"
-                        : "text-[#93a0b4] hover:text-white"
-                    }`}
-                  >
-                    <Icon className="w-4 h-4" />
-                    <span>{item.label}</span>
-                  </Link>
-                );
-              })}
+            <nav className="flex-1 overflow-y-auto py-3 px-2">
+              {renderNavLinks(() => setMobileOpen(false))}
             </nav>
           </div>
           <div
-            className="flex-1 bg-black/60"
+            className="flex-1 bg-black/60 backdrop-blur-xs"
             onClick={() => setMobileOpen(false)}
           />
         </div>
@@ -206,7 +269,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-14 px-4 lg:px-6 border-b border-[#232b3a] bg-[#0d1017]/90 flex items-center justify-between gap-4 shrink-0">
+        <header className="h-14 px-4 lg:px-6 border-b border-[#232b3a] bg-[#0d1017]/90 backdrop-blur-md sticky top-0 z-30 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -216,9 +279,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <Menu className="w-4 h-4" />
             </button>
-            <span className="text-xs font-mono text-[#93a0b4] truncate">
-              SMART CONTRACT SECURITY AUDITOR &amp; EXPLOIT MONITOR
-            </span>
+            <button
+              type="button"
+              onClick={() => setCmdOpen(true)}
+              className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-md border border-[#232b3a] bg-[#090b0f] hover:border-[#33415a] text-xs text-[#93a0b4] hover:text-[#e6ebf2] transition-colors"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Quick Jump...</span>
+              <kbd className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-[#171d28] border border-[#2b364a] text-[#93a0b4]">
+                Ctrl K
+              </kbd>
+            </button>
           </div>
 
           <div className="flex items-center gap-3">
@@ -235,7 +306,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="px-2.5 py-1 text-xs rounded border border-[#232b3a] bg-[#171d28] hover:bg-[#1e2636] text-[#e6ebf2]"
+                  className="px-2.5 py-1 text-xs rounded border border-[#232b3a] bg-[#171d28] hover:bg-[#1e2636] text-[#e6ebf2] transition-colors"
                 >
                   Sign Out
                 </button>
@@ -244,7 +315,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={() => setAuthModal(true)}
-                className="px-3 py-1.5 text-xs font-medium rounded bg-sky-500/15 text-sky-300 border border-sky-500/40 hover:bg-sky-500/25"
+                className="px-3 py-1.5 text-xs font-medium rounded bg-sky-500/15 text-sky-300 border border-sky-500/40 hover:bg-sky-500/25 transition-colors"
               >
                 Sign In / Register
               </button>
@@ -252,8 +323,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main id="main-content" className="flex-1 p-4 lg:p-6 overflow-x-hidden">{children}</main>
+        <main id="main-content" className="flex-1 p-4 lg:p-6 overflow-x-hidden">
+          {children}
+        </main>
       </div>
+
+      <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} />
 
       {/* Auth Modal */}
       {authModal && (
@@ -261,9 +336,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           role="dialog"
           aria-modal="true"
           aria-labelledby="auth-dialog-title"
-          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-md rounded-lg border border-[#232b3a] bg-[#11151d] p-5">
+          <div className="w-full max-w-md rounded-xl border border-[#2b364a] bg-[#11151d] p-5 shadow-2xl animate-scale-in">
             <div className="flex items-center justify-between mb-4">
               <h2
                 id="auth-dialog-title"
@@ -295,7 +370,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
                     placeholder="Lead Security Auditor"
-                    className="w-full px-3 py-2 text-xs rounded bg-[#090b0f] border border-[#232b3a] text-[#e6ebf2] focus:outline-none focus:border-sky-400"
+                    className="w-full px-3 py-2 text-xs rounded bg-[#090b0f] border border-[#232b3a] text-[#e6ebf2]"
                   />
                 </div>
               )}
@@ -309,7 +384,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="auditor@aegischain.local"
-                  className="w-full px-3 py-2 text-xs rounded bg-[#090b0f] border border-[#232b3a] text-[#e6ebf2] focus:outline-none focus:border-sky-400"
+                  className="w-full px-3 py-2 text-xs rounded bg-[#090b0f] border border-[#232b3a] text-[#e6ebf2]"
                 />
               </div>
               <div>
@@ -322,7 +397,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   minLength={8}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded bg-[#090b0f] border border-[#232b3a] text-[#e6ebf2] focus:outline-none focus:border-sky-400"
+                  className="w-full px-3 py-2 text-xs rounded bg-[#090b0f] border border-[#232b3a] text-[#e6ebf2]"
                 />
               </div>
 
@@ -335,7 +410,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <button
                 type="submit"
                 disabled={authBusy}
-                className="w-full py-2 text-xs font-medium rounded bg-sky-500 text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+                className="w-full py-2 text-xs font-medium rounded bg-sky-500 text-slate-950 hover:bg-sky-400 disabled:opacity-50 transition-colors"
               >
                 {authBusy
                   ? "Authenticating..."
