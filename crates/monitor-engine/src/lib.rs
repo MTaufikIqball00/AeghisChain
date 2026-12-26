@@ -250,3 +250,117 @@ pub async fn poll_pending_transactions(
     }
     Ok(events)
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TxSimulationResult {
+    pub network: String,
+    pub rpc_used: String,
+    pub to: String,
+    pub decoded_selector: Option<String>,
+    pub success: bool,
+    pub return_data_or_error: String,
+    pub estimated_gas: Option<u64>,
+    pub provenance: String,
+    pub limitation_note: String,
+}
+
+/// Decodes well-known 4-byte EVM function selectors deterministically.
+pub fn decode_selector(input_hex: &str) -> Option<&'static str> {
+    let lower = input_hex.trim().to_lowercase();
+    let sig = lower.get(0..10)?;
+    match sig {
+        "0xa9059cbb" => Some("transfer(address,uint256)"),
+        "0x095ea7b3" => Some("approve(address,uint256)"),
+        "0x23b872dd" => Some("transferFrom(address,address,uint256)"),
+        "0x3659cfe6" => Some("upgradeTo(address)"),
+        "0x4f1ef286" => Some("upgradeToAndCall(address,bytes)"),
+        "0xf2fde38b" => Some("transferOwnership(address)"),
+        "0x8456cb59" => Some("pause()"),
+        "0x3f4ba83a" => Some("unpause()"),
+        "0x2e1a7d4d" => Some("withdraw(uint256)"),
+        "0xd0e30db0" => Some("deposit()"),
+        "0x313ce567" => Some("decimals()"),
+        "0xfeaf968c" => Some("latestRoundData()"),
+        _ => None,
+    }
+}
+
+/// Simulates a read-only `eth_call` + `eth_estimateGas` against live free RPC state.
+pub async fn simulate_eth_call(
+    client: &reqwest::Client,
+    config: &AppConfig,
+    from: Option<&str>,
+    to: &str,
+    data: &str,
+    value_hex: Option<&str>,
+) -> AppResult<TxSimulationResult> {
+    let mut call_obj = serde_json::Map::new();
+    call_obj.insert("to".into(), json!(to));
+    if let Some(f) = from.filter(|s| !s.trim().is_empty()) {
+        call_obj.insert("from".into(), json!(f.trim()));
+    }
+    if !data.trim().is_empty() {
+        call_obj.insert("data".into(), json!(data.trim()));
+    }
+    if let Some(v) = value_hex.filter(|s| !s.trim().is_empty()) {
+        call_obj.insert("value".into(), json!(v.trim()));
+    }
+
+    let params = json!([Value::Object(call_obj.clone()), "latest"]);
+    let (rpc_used, call_res) = match post_rpc(client, &config.evm_rpc_http_url, "eth_call", params.clone()).await {
+        Ok(v) => (config.evm_rpc_http_url.clone(), Ok(v)),
+        Err(primary_err) => match post_rpc(client, &config.evm_rpc_fallback_url, "eth_call", params).await {
+            Ok(v) => (config.evm_rpc_fallback_url.clone(), Ok(v)),
+            Err(_) => (config.evm_rpc_http_url.clone(), Err(primary_err)),
+        },
+    };
+
+    let gas_est = post_rpc(
+        client,
+        &rpc_used,
+        "eth_estimateGas",
+        json!([Value::Object(call_obj)]),
+    )
+    .await
+    .ok()
+    .and_then(|v| v.as_str().map(|s| parse_hex_u64(Some(s))));
+
+    let (success, return_data_or_error) = match call_res {
+        Ok(val) => (true, val.as_str().unwrap_or("0x").to_string()),
+        Err(e) => (false, e.to_string()),
+    };
+
+    Ok(TxSimulationResult {
+        network: config.evm_network_name.clone(),
+        rpc_used: rpc_used.clone(),
+        to: to.to_string(),
+        decoded_selector: decode_selector(data).map(|s| s.to_string()),
+        success,
+        return_data_or_error,
+        estimated_gas: gas_est,
+        provenance: format!("LIVE_RPC:{rpc_used}"),
+        limitation_note: "Simulated against latest confirmed state via free public RPC; pending mempool ordering and private state transitions are not reflected.".to_string(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_selector_decoder_and_risk_scoring() {
+        assert_eq!(decode_selector("0x3659cfe6000000"), Some("upgradeTo(address)"));
+        assert_eq!(decode_selector("0x313ce567"), Some("decimals()"));
+        assert_eq!(decode_selector("0xdeadbeef"), None);
+
+        let (score, reasons) = score_transaction(
+            Some("0x1234"),
+            2_000_000_000_000_000_000u128,
+            "0x3659cfe60000",
+            &["0x1234".to_string()],
+        );
+        assert_eq!(score, 100);
+        assert!(reasons.iter().any(|r| r.contains("PROXY_UPGRADE_CALL")));
+        assert!(reasons.iter().any(|r| r.contains("WATCHED_CONTRACT_INTERACTION")));
+    }
+}
