@@ -90,4 +90,13 @@ $patch = (Invoke-RestMethod "$Base/api/v1/patches" -Method Post -Headers $header
 } | ConvertTo-Json)).patch
 Write-Host "   incident_status=$($inc.status) patch_status=$($patch.status)"
 
+Write-Host "11. Verifying findings summary, Markdown report export, and forensics graph..."
+$summary = Invoke-RestMethod "$Base/api/v1/findings/summary"
+$report = Invoke-RestMethod "$Base/api/v1/reports/$($cVuln.id)"
+$graph = Invoke-RestMethod "$Base/api/v1/forensics/graph"
+if ($summary.total -lt 3) { throw "Expected >=3 findings in summary" }
+if (-not ($report.markdown -like "*# AEGISCHAIN Security Audit Report*")) { throw "Invalid Markdown report output" }
+if ($graph.nodes.Count -lt 1) { throw "Expected >=1 node in forensics graph" }
+Write-Host "   summary_total=$($summary.total) report_len=$($report.markdown.Length) graph_nodes=$($graph.nodes.Count) graph_edges=$($graph.edges.Count)"
+
 Write-Host "ALL E2E CHECKS PASSED!"
