@@ -331,6 +331,120 @@ pub fn analyze_solidity(
                 "Ensure mathematical bounds are explicitly enforced before entering `unchecked`, or remove `unchecked` for balance arithmetic.",
             ));
         }
+
+        // Rule: DEX spot price oracle manipulation (flash-loan risk)
+        if (line.contains("getReserves()") || line.contains("slot0()"))
+            && !source.contains("observe(")
+        {
+            findings.push(make_finding(
+                audit_job_id,
+                contract_id,
+                file_path,
+                line_num,
+                snippet(&lines, idx),
+                "SOL-FLASHLOAN-SPOT-011",
+                "DEX spot price (`getReserves`/`slot0`) vulnerable to flash-loan manipulation",
+                "Oracle Manipulation",
+                "HIGH",
+                0.83,
+                "Spot reserves or instantaneous Uniswap v3 `slot0` ticks can be skewed within a single transaction using a flash loan.",
+                "An attacker borrows liquidity via flash loan to move pool reserves before calling the dependent pricing/liquidation function.",
+                "Arbitrary mispricing of collateral, unfair liquidations, or vault drainage.",
+                "Use a time-weighted average price (TWAP via `observe()`) or a decentralized oracle feed (e.g., Chainlink) with staleness checks.",
+            ));
+        }
+
+        // Rule: Signature replay / zero-address ecrecover
+        if line.contains("ecrecover(") {
+            let has_replay_guard = source.contains("nonce")
+                || source.contains("block.chainid")
+                || source.contains("DOMAIN_SEPARATOR");
+            let peek = lines[idx..(idx + 6).min(lines.len())].join("\n");
+            let checks_zero = peek.contains("address(0)");
+            if !has_replay_guard || !checks_zero {
+                findings.push(make_finding(
+                    audit_job_id,
+                    contract_id,
+                    file_path,
+                    line_num,
+                    snippet(&lines, idx),
+                    "SOL-SIG-REPLAY-012",
+                    "Signature verification via `ecrecover` missing replay or zero-address protection",
+                    "Signature & Replay",
+                    "HIGH",
+                    0.86,
+                    "Raw `ecrecover` returns `address(0)` on invalid signatures and can be replayed across transactions or chains if nonces and `block.chainid` (EIP-712) are absent.",
+                    "An attacker replays a previously captured signature or supplies malformed signature bytes resolving to `address(0)`.",
+                    "Unauthorized execution of meta-transactions, permits, or voucher claims.",
+                    "Use OpenZeppelin `ECDSA.recover` with EIP-712 domain separator (`block.chainid`, `address(this)`) and per-user monotonic nonces, and enforce `signer != address(0)`.",
+                ));
+            }
+        }
+
+        // Rule: Unbounded loop with external call / ETH transfer (DoS)
+        if line.starts_with("for (") || line.starts_with("for(") {
+            let loop_peek = lines[idx..(idx + 9).min(lines.len())].join("\n");
+            if loop_peek.contains(".call") || loop_peek.contains(".transfer(") || loop_peek.contains(".send(") {
+                findings.push(make_finding(
+                    audit_job_id,
+                    contract_id,
+                    file_path,
+                    line_num,
+                    snippet(&lines, idx),
+                    "SOL-DOS-LOOP-013",
+                    "External call or ETH transfer inside loop risks Denial of Service",
+                    "Denial of Service",
+                    "MEDIUM",
+                    0.78,
+                    "Iterating over recipients while performing external calls or transfers allows a single reverting recipient or growing array to block execution or exceed the block gas limit.",
+                    "A malicious recipient reverts in `receive()`, or the array grows unboundedly.",
+                    "Permanent locking of payouts or protocol settlement functions.",
+                    "Replace push-based loop payouts with a pull-payment pattern (`withdraw()`) where each recipient claims individually.",
+                ));
+            }
+        }
+
+        // Rule: Floating pragma
+        if line.starts_with("pragma solidity ^") {
+            findings.push(make_finding(
+                audit_job_id,
+                contract_id,
+                file_path,
+                line_num,
+                snippet(&lines, idx),
+                "SOL-FLOATING-PRAGMA-015",
+                "Floating Solidity compiler pragma (`^`)",
+                "Compiler Configuration",
+                "LOW",
+                0.70,
+                "A floating pragma allows compilation with newer compiler versions that may introduce unexpected behavior differences from audited bytecode.",
+                "Deployment build uses a different compiler patch/minor release than the audited test build.",
+                "Subtle behavioral divergence or compiler regression in production bytecode.",
+                "Lock the pragma to a specific audited compiler version (e.g., `pragma solidity 0.8.24;`).",
+            ));
+        }
+    }
+
+    // Contract-level Rule: Upgradeable contract missing storage gap
+    if (source.contains("Upgradeable") || source.contains("Initializable"))
+        && !source.contains("__gap")
+    {
+        findings.push(make_finding(
+            audit_job_id,
+            contract_id,
+            file_path,
+            1,
+            snippet(&lines, 0),
+            "SOL-STORAGE-GAP-014",
+            "Upgradeable contract missing `__gap` storage layout reservation",
+            "Proxy & Upgradeability",
+            "MEDIUM",
+            0.75,
+            "Base upgradeable contracts without a `uint256[50] private __gap;` slot reservation risk storage collisions in child contracts during future upgrades.",
+            "A new state variable is added to a base upgradeable contract in a subsequent implementation.",
+            "Silent corruption of child contract storage slots after proxy upgrade.",
+            "Add `uint256[50] private __gap;` at the end of upgradeable base contracts or adopt ERC-7201 namespaced storage layouts.",
+        ));
     }
 
     findings
