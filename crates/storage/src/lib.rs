@@ -474,5 +474,12 @@ mod tests {
         let listed = db.list_projects(10, 0).await.unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, proj.id);
+
+        let summary = db.findings_summary().await.unwrap();
+        assert_eq!(summary["total"], 0);
+
+        let deleted = db.delete_project(&proj.id).await.unwrap();
+        assert_eq!(deleted, 1);
+        assert!(db.list_projects(10, 0).await.unwrap().is_empty());
     }
 }

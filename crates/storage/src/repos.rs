@@ -726,6 +726,100 @@ impl Database {
         .map_err(|e| AppError::Database(e.to_string()))?;
         Ok(())
     }
+
+    // --- Analytics & Lifecycle Management ---
+
+    pub async fn findings_summary(&self) -> AppResult<serde_json::Value> {
+        let sev_rows = sqlx::query("SELECT severity, COUNT(*) as cnt FROM findings GROUP BY severity")
+            .fetch_all(self.pool())
+            .await
+            .map_err(|e| AppError::Database(e.to_string()))?;
+
+        let mut by_severity = serde_json::Map::new();
+        for key in ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFORMATIONAL"] {
+            by_severity.insert(key.to_string(), serde_json::Value::from(0i64));
+        }
+        let mut total = 0i64;
+        for r in sev_rows {
+            let sev: String = r.get("severity");
+            let cnt: i64 = r.get("cnt");
+            total += cnt;
+            by_severity.insert(sev, serde_json::Value::from(cnt));
+        }
+
+        let status_rows = sqlx::query(
+            "SELECT verification_status, COUNT(*) as cnt FROM findings GROUP BY verification_status",
+        )
+        .fetch_all(self.pool())
+        .await
+        .map_err(|e| AppError::Database(e.to_string()))?;
+
+        let mut by_status = serde_json::Map::new();
+        for key in [
+            "DETECTED",
+            "NEEDS_REVIEW",
+            "REPRODUCED_LOCALLY",
+            "VERIFIED",
+            "FALSE_POSITIVE",
+            "FIXED",
+            "REGRESSION_TESTED",
+        ] {
+            by_status.insert(key.to_string(), serde_json::Value::from(0i64));
+        }
+        for r in status_rows {
+            let st: String = r.get("verification_status");
+            let cnt: i64 = r.get("cnt");
+            by_status.insert(st, serde_json::Value::from(cnt));
+        }
+
+        Ok(serde_json::json!({
+            "total": total,
+            "by_severity": by_severity,
+            "by_status": by_status
+        }))
+    }
+
+    pub async fn list_invariants_for_contract(&self, contract_id: &str) -> AppResult<Vec<InvariantDef>> {
+        let rows = sqlx::query("SELECT * FROM invariants WHERE contract_id = ? ORDER BY created_at DESC")
+            .bind(contract_id)
+            .fetch_all(self.pool())
+            .await
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                let c: String = r.get("created_at");
+                InvariantDef {
+                    id: r.get("id"),
+                    contract_id: r.get("contract_id"),
+                    name: r.get("name"),
+                    property_expression: r.get("property_expression"),
+                    rationale: r.get("rationale"),
+                    status: r.get("status"),
+                    last_result: r.get("last_result"),
+                    created_at: parse_dt(&c),
+                }
+            })
+            .collect())
+    }
+
+    pub async fn delete_project(&self, id: &str) -> AppResult<u64> {
+        let res = sqlx::query("DELETE FROM projects WHERE id = ?")
+            .bind(id)
+            .execute(self.pool())
+            .await
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(res.rows_affected())
+    }
+
+    pub async fn delete_monitored_address(&self, id: &str) -> AppResult<u64> {
+        let res = sqlx::query("DELETE FROM monitored_addresses WHERE id = ?")
+            .bind(id)
+            .execute(self.pool())
+            .await
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(res.rows_affected())
+    }
 }
 
 fn row_to_finding(r: sqlx::sqlite::SqliteRow) -> Finding {
